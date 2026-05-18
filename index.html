@@ -1,0 +1,273 @@
+﻿<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Wave Dash</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0ff;
+            font-size: 24px;
+            text-shadow: 0 0 10px #0ff;
+            pointer-events: none;
+        }
+        #msg {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border: 2px solid #0ff;
+            border-radius: 10px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 18px;
+            background: #0ff;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">SCORE: <span id="score">0</span></div>
+    
+    <div id="msg">
+        <h1>NEON DASH</h1>
+        <p>Toque ou segure para subir,<br>solte para descer.</p>
+        <button onclick="startGame()">INICIAR JOGO</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const msgEl = document.getElementById('msg');
+
+        // Configurações do Jogo
+        let gameActive = false;
+        let score = 0;
+        let particles = [];
+        let obstacles = [];
+        let frameCount = 0;
+
+        const player = {
+            x: 100,
+            y: 0,
+            size: 10,
+            dy: 0,
+            speed: 4,      // Velocidade horizontal
+            gravity: 0.6,  // Força de descida
+            lift: -1.2,    // Força de subida
+            isAscending: false,
+            trail: []
+        };
+
+        // Sons Sintéticos (Web Audio API)
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSound(freq, type, duration) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            player.y = canvas.height / 2;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Controles
+        function handleInput(isDown) {
+            if (!gameActive) return;
+            player.isAscending = isDown;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        window.addEventListener('mousedown', () => handleInput(true));
+        window.addEventListener('mouseup', () => handleInput(false));
+        window.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(true); });
+        window.addEventListener('touchend', () => handleInput(false));
+
+        function toggleFullScreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen();
+            }
+        }
+
+        function startGame() {
+            toggleFullScreen();
+            gameActive = true;
+            msgEl.style.display = 'none';
+            score = 0;
+            player.y = canvas.height / 2;
+            player.dy = 0;
+            player.trail = [];
+            obstacles = [];
+            frameCount = 0;
+            loop();
+            playSound(440, 'triangle', 0.2);
+        }
+
+        function spawnObstacle() {
+            const gap = 200;
+            const minHeight = 50;
+            const height = Math.random() * (canvas.height - gap - minHeight * 2) + minHeight;
+            
+            obstacles.push({
+                x: canvas.width + 100,
+                width: 50,
+                top: height,
+                bottom: canvas.height - (height + gap)
+            });
+        }
+
+        function gameOver() {
+            gameActive = false;
+            playSound(100, 'sawtooth', 0.5);
+            msgEl.style.display = 'block';
+            msgEl.innerHTML = `<h1>GAME OVER</h1><p>Score: ${Math.floor(score)}</p><button onclick="startGame()">TENTAR NOVAMENTE</button>`;
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            // Lógica do Player (Movimento Vertical)
+            if (player.isAscending) {
+                player.dy += player.lift;
+            } else {
+                player.dy += player.gravity;
+            }
+            
+            // Limitar velocidade vertical
+            player.dy = Math.max(Math.min(player.dy, 8), -8);
+            player.y += player.dy;
+
+            // Rastro
+            player.trail.push({x: player.x, y: player.y});
+            if (player.trail.length > 30) player.trail.shift();
+
+            // Obstáculos
+            if (frameCount % 80 === 0) spawnObstacle();
+            
+            obstacles.forEach((obs, index) => {
+                obs.x -= player.speed;
+
+                // Colisão com obstáculos
+                if (player.x + player.size > obs.x && player.x - player.size < obs.x + obs.width) {
+                    if (player.y - player.size < obs.top || player.y + player.size > canvas.height - obs.bottom) {
+                        gameOver();
+                    }
+                }
+
+                if (obs.x + obs.width < 0) obstacles.splice(index, 1);
+            });
+
+            // Colisão com teto e chão
+            if (player.y < 0 || player.y > canvas.height) gameOver();
+
+            score += 0.1;
+            scoreEl.innerText = Math.floor(score);
+            frameCount++;
+        }
+
+        function draw() {
+            // Fundo Gradiente Escuro
+            ctx.fillStyle = '#050505';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Grade de Fundo (Grid)
+            ctx.strokeStyle = '#111';
+            ctx.lineWidth = 1;
+            for(let i=0; i<canvas.width; i+=40) {
+                ctx.beginPath(); ctx.moveTo(i - (frameCount % 40), 0); ctx.lineTo(i - (frameCount % 40), canvas.height); ctx.stroke();
+            }
+            for(let i=0; i<canvas.height; i+=40) {
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke();
+            }
+
+            // Desenhar Rastro
+            ctx.beginPath();
+            ctx.strokeStyle = '#00faff';
+            ctx.lineWidth = 4;
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#00faff';
+            for (let i = 0; i < player.trail.length; i++) {
+                ctx.lineTo(player.trail[i].x - (player.trail.length - i), player.trail[i].y);
+            }
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            // Desenhar Obstáculos (Neon Amarelo/Laranja)
+            ctx.fillStyle = '#ffaa00';
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#ffaa00';
+            obstacles.forEach(obs => {
+                // Topo
+                ctx.fillRect(obs.x, 0, obs.width, obs.top);
+                // Base
+                ctx.fillRect(obs.x, canvas.height - obs.bottom, obs.width, obs.bottom);
+                
+                // Desenhar detalhes de "espinhos"
+                ctx.strokeStyle = '#fff';
+                ctx.strokeRect(obs.x, 0, obs.width, obs.top);
+                ctx.strokeRect(obs.x, canvas.height - obs.bottom, obs.width, obs.bottom);
+            });
+
+            // Desenhar Jogador (Seta)
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.rotate(Math.atan2(player.dy, player.speed));
+            ctx.fillStyle = '#fff';
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#fff';
+            ctx.beginPath();
+            ctx.moveTo(15, 0);
+            ctx.lineTo(-10, -10);
+            ctx.lineTo(-10, 10);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function loop() {
+            update();
+            draw();
+            if (gameActive) requestAnimationFrame(loop);
+        }
+
+    </script>
+</body>
+</html>
